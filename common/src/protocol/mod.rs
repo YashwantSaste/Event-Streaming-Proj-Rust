@@ -1,8 +1,9 @@
-pub mod binary_protocol_codec;
-pub mod decoder;
-pub mod encoder;
-pub mod header;
+pub mod consensus;
+pub mod controller;
+pub mod error_code;
+pub mod protocol_registry;
+pub mod replication;
 pub mod request;
-pub mod request_type;
 pub mod response;
-pub mod response_status;
+pub mod serde_wire_protocol;
+pub mod wire_protocol;

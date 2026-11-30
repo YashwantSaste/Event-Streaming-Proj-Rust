@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 
-use crate::error::application_error::ApplicationError;
 use crate::filesystem::file_system::FileSystem;
 use crate::logging::log_level::LogLevel;
 use crate::logging::logger::Logger;
@@ -25,23 +24,23 @@ where
             minimum_level,
         }
     }
-
-    fn should_log(&self, level: LogLevel) -> bool {
-        level >= self.minimum_level
-    }
 }
 
 impl<F> Logger for FileLogger<F>
 where
-    F: FileSystem,
+    F: FileSystem + Send + Sync,
 {
-    fn log(&self, level: LogLevel, message: &str) -> Result<(), ApplicationError> {
-        if !self.should_log(level) {
-            return Ok(());
+    fn log(&self, level: LogLevel, message: &str) {
+        if level < self.minimum_level {
+            return;
         }
 
         let line = format!("[{level}] {message}\n");
-        self.file_system
+        if let Err(error) = self
+            .file_system
             .append_file(&self.file_path, line.as_bytes())
+        {
+            eprintln!("[{level}] {message} (log file unavailable: {error})");
+        }
     }
 }

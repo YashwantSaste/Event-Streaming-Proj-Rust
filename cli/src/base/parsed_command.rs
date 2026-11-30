@@ -1,21 +1,21 @@
-use std::collections::HashMap;
+use common::configuration::command_line_arguments::CommandLineArguments;
 
 pub struct ParsedCommand {
     pub name: String,
-    pub arguments: Vec<String>,
-    pub options: HashMap<String, String>,
+    /// Everything after the command name.
+    pub arguments: CommandLineArguments,
 }
 
 impl ParsedCommand {
     pub fn argument(&self, index: usize) -> Option<&str> {
-        self.arguments.get(index).map(|s| s.as_str())
+        self.arguments.positional(index)
     }
 
     pub fn option(&self, key: &str) -> Option<&str> {
-        self.options.get(key).map(|s| s.as_str())
+        self.arguments.option(key)
     }
 
     pub fn has_option(&self, key: &str) -> bool {
-        self.options.contains_key(key)
+        self.arguments.has_option(key)
     }
 }

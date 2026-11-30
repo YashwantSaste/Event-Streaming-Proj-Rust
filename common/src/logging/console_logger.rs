@@ -1,28 +1,25 @@
-use crate::error::application_error::ApplicationError;
 use crate::logging::log_level::LogLevel;
 use crate::logging::logger::Logger;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ConsoleLogger {
     minimum_level: LogLevel,
+    source: String,
 }
 
 impl ConsoleLogger {
-    pub fn new(minimum_level: LogLevel) -> Self {
-        Self { minimum_level }
-    }
-
-    fn should_log(&self, level: LogLevel) -> bool {
-        level >= self.minimum_level
+    pub fn new(minimum_level: LogLevel, source: impl Into<String>) -> Self {
+        Self {
+            minimum_level,
+            source: source.into(),
+        }
     }
 }
 
 impl Logger for ConsoleLogger {
-    fn log(&self, level: LogLevel, message: &str) -> Result<(), ApplicationError> {
-        if self.should_log(level) {
-            println!("[{level}] {message}");
+    fn log(&self, level: LogLevel, message: &str) {
+        if level >= self.minimum_level {
+            eprintln!("[{level}] [{}] {message}", self.source);
         }
-
-        Ok(())
     }
 }

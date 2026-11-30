@@ -1,119 +1,226 @@
-use std::net::{IpAddr, SocketAddr};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use common::configuration::configuration::Configuration;
-use common::error::broker_error::BrokerError;
+use common::error::configuration_error::ConfigurationError;
+use common::logging::log_level::LogLevel;
+use common::models::cluster::BrokerAddress;
+use common::models::identifiers::BrokerId;
+use common::models::topic::TopicConfiguration;
+use common::network::connection_settings::ConnectionSettings;
+use common::protocol::serde_wire_protocol::{BINARY_PROTOCOL_NAME, JSON_PROTOCOL_NAME};
 
+use crate::consensus::quorum_settings::QuorumSettings;
+use crate::controller::controller_gateway::ForwardingSettings;
+use crate::controller::controller_service::ControllerSettings;
+use crate::network::broker_server::ServerSettings;
+use crate::network::request_router::RequestLimits;
+use crate::replication::replica_manager::ReplicationSettings;
+use crate::storage::partition_log::LogSettings;
+
+const VOTER_ID_SEPARATOR: char = '@';
+/// A fetch response has to fit a frame even in a verbose wire protocol.
+const FRAME_BYTES_PER_FETCH_BYTE: usize = 8;
+
+/// Everything one broker needs to run, read from `broker.toml`, `ES_*` variables and options.
 #[derive(Debug, Clone)]
 pub struct BrokerConfiguration {
-    bind_address: SocketAddr,
-    storage_root_directory: PathBuf,
-    topic_metadata_directory: PathBuf,
-    consumer_group_directory: PathBuf,
-    segment_max_bytes: u64,
-    max_frame_bytes: usize,
+    pub broker_id: BrokerId,
+    pub bind_address: String,
+    /// The address other brokers and clients are told to connect to.
+    pub advertised_address: BrokerAddress,
+    pub heartbeat_interval: Duration,
+    pub data_directory: PathBuf,
+    pub accepted_protocols: Vec<String>,
+    pub inter_broker_protocol: String,
+    pub inter_broker_connection: ConnectionSettings,
+    pub server: ServerSettings,
+    pub request_limits: RequestLimits,
+    pub quorum: QuorumSettings,
+    pub controller: ControllerSettings,
+    pub forwarding: ForwardingSettings,
+    pub replication: ReplicationSettings,
+    pub log: LogSettings,
+    pub log_level: LogLevel,
+    pub log_file: Option<PathBuf>,
 }
 
 impl BrokerConfiguration {
-    pub fn from_configuration(configuration: &Configuration) -> Result<Self, BrokerError> {
+    pub fn from_configuration(configuration: &Configuration) -> Result<Self, ConfigurationError> {
         Self::from_configuration_with_base_dir(configuration, Path::new("."))
     }
 
+    /// Relative paths in the configuration are resolved against `base_directory`.
     pub fn from_configuration_with_base_dir(
         configuration: &Configuration,
-        base_dir: &Path,
-    ) -> Result<Self, BrokerError> {
+        base_directory: &Path,
+    ) -> Result<Self, ConfigurationError> {
+        let broker_id: BrokerId = configuration.parsed_or("broker.id", BrokerId::new(1))?;
         let host = configuration.get_or("broker.host", "127.0.0.1");
-        let port = Self::parse_u16(configuration.get_or("broker.port", "9092"), "broker.port")?;
-        let bind_address = SocketAddr::new(Self::parse_ip_address(host)?, port);
+        let port: u16 = configuration.parsed_or("broker.port", 9092)?;
+        let advertised_address =
+            configuration.parsed_or("broker.advertised_address", BrokerAddress::new(host, port))?;
 
-        let storage_root_directory = Self::resolve_path(
-            base_dir,
-            configuration.get_or("storage.data_directory", "data/broker"),
-        );
-        let topic_metadata_directory = Self::resolve_path(
-            base_dir,
-            configuration.get_or("storage.topics_directory", "data/topics"),
-        );
-        let consumer_group_directory = PathBuf::from(
-            configuration.get_or("storage.consumer_group_directory", "data/consumer-groups"),
-        );
-        let segment_max_bytes = Self::parse_u64(
-            configuration.get_or("storage.segment_max_bytes", "1048576"),
-            "storage.segment_max_bytes",
-        )?;
-        let max_frame_bytes = Self::parse_usize(
-            configuration.get_or("network.max_frame_bytes", "1048576"),
-            "network.max_frame_bytes",
-        )?;
+        let inter_broker_connection =
+            ConnectionSettings::from_configuration(configuration, "network")?;
+        let quorum = Self::quorum_settings(configuration, broker_id, &advertised_address)?;
+        let default_data_directory = format!("data/broker-{broker_id}");
+        let heartbeat_interval =
+            configuration.milliseconds_or("broker.heartbeat_interval_ms", 1_000)?;
+        let broker_session_timeout =
+            configuration.milliseconds_or("broker.session_timeout_ms", 6_000)?;
+        let default_topic = Self::default_topic(configuration)?;
 
         Ok(Self {
-            bind_address,
-            storage_root_directory,
-            topic_metadata_directory,
-            consumer_group_directory: Self::resolve_path(
-                base_dir,
-                consumer_group_directory.to_string_lossy().as_ref(),
-            ),
-            segment_max_bytes,
-            max_frame_bytes,
+            broker_id,
+            bind_address: format!("{host}:{port}"),
+            advertised_address,
+            heartbeat_interval,
+            data_directory: base_directory
+                .join(configuration.get_or("storage.data_directory", &default_data_directory)),
+            accepted_protocols: Self::accepted_protocols(configuration),
+            inter_broker_protocol: configuration
+                .get_or("cluster.inter_broker_protocol", BINARY_PROTOCOL_NAME)
+                .to_string(),
+            server: ServerSettings {
+                max_frame_bytes: inter_broker_connection.max_frame_bytes,
+                max_in_flight_requests_per_connection: configuration
+                    .parsed_or("network.max_in_flight_requests_per_connection", 128)?,
+                handshake_timeout: configuration
+                    .milliseconds_or("network.handshake_timeout_ms", 5_000)?,
+            },
+            request_limits: RequestLimits {
+                long_poll_limit: configuration
+                    .milliseconds_or("network.long_poll_limit_ms", 30_000)?,
+                fetch_max_bytes: inter_broker_connection.max_frame_bytes
+                    / FRAME_BYTES_PER_FETCH_BYTE,
+            },
+            forwarding: ForwardingSettings {
+                patience: inter_broker_connection.request_timeout,
+                retry_interval: quorum.heartbeat_interval,
+            },
+            replication: ReplicationSettings {
+                fetch_max_wait: configuration
+                    .milliseconds_or("replication.fetch_max_wait_ms", 500)?,
+                fetch_max_bytes: configuration
+                    .parsed_or("replication.fetch_max_bytes", 1_048_576)?,
+                replica_lag_max: configuration
+                    .milliseconds_or("replication.replica_lag_max_ms", 10_000)?,
+                in_sync_check_interval: configuration
+                    .milliseconds_or("replication.in_sync_check_interval_ms", 1_000)?,
+                retry_backoff: configuration
+                    .milliseconds_or("replication.retry_backoff_ms", 200)?,
+            },
+            log: LogSettings {
+                segment_max_bytes: default_topic.segment_max_bytes,
+                index_interval_bytes: configuration
+                    .parsed_or("storage.index_interval_bytes", 4_096)?,
+                sync_on_append: configuration.parsed_or("storage.sync_on_append", true)?,
+            },
+            controller: ControllerSettings {
+                broker_session_timeout,
+                session_check_interval: broker_session_timeout / 4,
+                default_topic,
+            },
+            log_level: configuration.parsed_or("logging.level", LogLevel::Info)?,
+            log_file: configuration
+                .get("logging.file")
+                .map(|file| base_directory.join(file)),
+            inter_broker_connection,
+            quorum,
         })
     }
 
-    pub fn bind_address(&self) -> SocketAddr {
-        self.bind_address
-    }
-
-    pub fn storage_root_directory(&self) -> &Path {
-        &self.storage_root_directory
-    }
-
-    pub fn topic_metadata_directory(&self) -> &Path {
-        &self.topic_metadata_directory
-    }
-
-    pub fn consumer_group_directory(&self) -> &Path {
-        &self.consumer_group_directory
-    }
-
-    pub fn segment_max_bytes(&self) -> u64 {
-        self.segment_max_bytes
-    }
-
-    pub fn max_frame_bytes(&self) -> usize {
-        self.max_frame_bytes
-    }
-
-    fn parse_ip_address(value: &str) -> Result<IpAddr, BrokerError> {
-        value
-            .parse::<IpAddr>()
-            .map_err(|error| BrokerError::new(format!("Invalid broker.host '{value}': {error}")))
-    }
-
-    fn parse_u16(value: &str, key: &str) -> Result<u16, BrokerError> {
-        value
-            .parse::<u16>()
-            .map_err(|error| BrokerError::new(format!("Invalid {key} '{value}': {error}")))
-    }
-
-    fn parse_u64(value: &str, key: &str) -> Result<u64, BrokerError> {
-        value
-            .parse::<u64>()
-            .map_err(|error| BrokerError::new(format!("Invalid {key} '{value}': {error}")))
-    }
-
-    fn parse_usize(value: &str, key: &str) -> Result<usize, BrokerError> {
-        value
-            .parse::<usize>()
-            .map_err(|error| BrokerError::new(format!("Invalid {key} '{value}': {error}")))
-    }
-
-    fn resolve_path(base_dir: &Path, value: &str) -> PathBuf {
-        let path = PathBuf::from(value);
-        if path.is_absolute() {
-            path
+    fn accepted_protocols(configuration: &Configuration) -> Vec<String> {
+        let configured = configuration.list("network.accepted_protocols");
+        if configured.is_empty() {
+            vec![
+                BINARY_PROTOCOL_NAME.to_string(),
+                JSON_PROTOCOL_NAME.to_string(),
+            ]
         } else {
-            base_dir.join(path)
+            configured
         }
+    }
+
+    fn quorum_settings(
+        configuration: &Configuration,
+        broker_id: BrokerId,
+        advertised_address: &BrokerAddress,
+    ) -> Result<QuorumSettings, ConfigurationError> {
+        let mut voters = Self::controller_voters(configuration)?;
+        if voters.is_empty() {
+            // Without configured voters the broker forms a single-broker cluster on its own.
+            voters.insert(broker_id, advertised_address.clone());
+        }
+
+        let election_timeout_min =
+            configuration.milliseconds_or("controller.election_timeout_min_ms", 1_500)?;
+        let election_timeout_max =
+            configuration.milliseconds_or("controller.election_timeout_max_ms", 3_000)?;
+        if election_timeout_max < election_timeout_min {
+            return Err(ConfigurationError::new(
+                "controller.election_timeout_max_ms must not be below controller.election_timeout_min_ms",
+            ));
+        }
+
+        Ok(QuorumSettings {
+            broker_id,
+            voters,
+            election_timeout_min,
+            election_timeout_max,
+            heartbeat_interval: configuration
+                .milliseconds_or("controller.heartbeat_interval_ms", 300)?,
+            proposal_timeout: configuration
+                .milliseconds_or("controller.proposal_timeout_ms", 5_000)?,
+            snapshot_entry_threshold: configuration
+                .parsed_or("controller.snapshot_entry_threshold", 10_000)?,
+            max_entries_per_append: configuration
+                .parsed_or("controller.max_entries_per_append", 512_usize)?
+                .max(1),
+        })
+    }
+
+    /// Parses `cluster.controller_voters`, for example `1@10.0.0.1:9092,2@10.0.0.2:9092`.
+    fn controller_voters(
+        configuration: &Configuration,
+    ) -> Result<BTreeMap<BrokerId, BrokerAddress>, ConfigurationError> {
+        configuration
+            .list("cluster.controller_voters")
+            .iter()
+            .map(|voter| {
+                let invalid = |reason: String| {
+                    ConfigurationError::new(format!(
+                        "Invalid cluster.controller_voters entry '{voter}': {reason}"
+                    ))
+                };
+                let (broker_id, address) = voter
+                    .split_once(VOTER_ID_SEPARATOR)
+                    .ok_or_else(|| invalid("expected <broker id>@<host>:<port>".to_string()))?;
+                let broker_id = broker_id
+                    .parse::<BrokerId>()
+                    .map_err(|error| invalid(error.to_string()))?;
+                let address = address
+                    .parse::<BrokerAddress>()
+                    .map_err(|error| invalid(error.to_string()))?;
+                Ok((broker_id, address))
+            })
+            .collect()
+    }
+
+    fn default_topic(
+        configuration: &Configuration,
+    ) -> Result<TopicConfiguration, ConfigurationError> {
+        let default_topic = TopicConfiguration {
+            partition_count: configuration.parsed_or("topic.default_partition_count", 1)?,
+            replication_factor: configuration.parsed_or("topic.default_replication_factor", 1)?,
+            min_in_sync_replicas: configuration
+                .parsed_or("topic.default_min_in_sync_replicas", 1)?,
+            unclean_leader_election: configuration
+                .parsed_or("topic.unclean_leader_election", false)?,
+            segment_max_bytes: configuration.parsed_or("storage.segment_max_bytes", 67_108_864)?,
+        };
+        Ok(default_topic.validated()?)
     }
 }

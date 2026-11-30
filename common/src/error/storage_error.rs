@@ -1,23 +1,6 @@
-use std::error::Error;
-use std::fmt::{Display, Formatter};
+use crate::error::application_error::ApplicationError;
+use crate::error::protocol_error::ProtocolError;
 
-#[derive(Debug, Clone)]
-pub struct StorageError {
-    message: String,
-}
-
-impl StorageError {
-    pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-        }
-    }
-}
-
-impl Display for StorageError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.message)
-    }
-}
-
-impl Error for StorageError {}
+define_message_error!(StorageError);
+convert_message_error!(ApplicationError => StorageError);
+convert_message_error!(ProtocolError => StorageError);

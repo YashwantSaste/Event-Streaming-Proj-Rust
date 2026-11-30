@@ -1,16 +1,84 @@
+# Every setting below shows its default. Any of them can also be set
+#   - through the environment:  ES_<SECTION>_<KEY>, for example ES_BROKER_PORT=9093
+#   - on the command line:      --<section>.<key> <value>, for example --broker.port 9093
+# Later sources win: file, then environment, then command line.
+
 [broker]
+# Unique within the cluster and never reused for a different broker.
+id = 1
 host = "127.0.0.1"
 port = 9092
+# The address other brokers and clients connect to. Defaults to host:port; set it when the
+# broker listens on 0.0.0.0 or sits behind a different name.
+# advertised_address = "broker-1.example.com:9092"
+# How often the broker tells the controller it is alive, and how long the controller waits
+# before it declares the broker dead and moves its partition leaderships elsewhere.
+heartbeat_interval_ms = 1000
+session_timeout_ms = 6000
+
+[cluster]
+# The brokers that elect the controller and commit metadata changes, as id@host:port.
+# Use an odd number (3 or 5): a majority must be alive for the cluster to accept changes.
+# Every broker of a cluster lists the same voters; brokers not listed here join as
+# ordinary brokers. Left unset, the broker forms a single-broker cluster.
+# controller_voters = "1@127.0.0.1:9092,2@127.0.0.1:9093,3@127.0.0.1:9094"
+# The wire protocol brokers use among themselves.
+inter_broker_protocol = "binary"
+
+[controller]
+# A voter that hears nothing from the controller for a random time in this range starts an election.
+election_timeout_min_ms = 1500
+election_timeout_max_ms = 3000
+heartbeat_interval_ms = 300
+proposal_timeout_ms = 5000
+# The metadata log is replaced by a snapshot after this many changes.
+snapshot_entry_threshold = 10000
+max_entries_per_append = 512
+
+[topic]
+# What a new topic gets unless its creator says otherwise.
+default_partition_count = 1
+default_replication_factor = 1
+# A write acknowledged by "all" needs this many in-sync replicas, the leader included.
+default_min_in_sync_replicas = 1
+# false: a partition whose in-sync replicas are all down stays offline until one returns,
+#        so no acknowledged record is ever lost (consistency first).
+# true:  an out-of-sync replica may take over, which keeps the partition writable but
+#        loses the records it had not copied yet (availability first).
+unclean_leader_election = false
+
+[replication]
+# How long a leader holds a follower's fetch open when it has nothing new.
+fetch_max_wait_ms = 500
+fetch_max_bytes = 1048576
+# A follower that has not caught up for this long leaves the in-sync replicas.
+replica_lag_max_ms = 10000
+in_sync_check_interval_ms = 1000
+retry_backoff_ms = 200
 
 [storage]
-data_directory = "data/broker"
-topics_directory = "data/topics"
-consumer_group_directory = "data/consumer-groups"
-segment_max_bytes = 1048576
+# Relative paths are resolved against the workspace (or the working directory).
+# Defaults to data/broker-<id>, so several brokers can share one configuration file.
+# data_directory = "data/broker-1"
+segment_max_bytes = 67108864
+index_interval_bytes = 4096
+# true forces every write to disk before it is acknowledged. false is faster and relies on
+# the other replicas to survive a machine crash.
+sync_on_append = true
 
 [network]
-max_frame_bytes = 1048576
+# The wire protocols clients may choose from when they connect.
+accepted_protocols = "binary,json"
+max_frame_bytes = 16777216
+max_in_flight_requests_per_connection = 128
+handshake_timeout_ms = 5000
+# The longest a fetch or a replicated write may be held open, whatever the client asks for.
+long_poll_limit_ms = 30000
+# Used for connections to other brokers.
+connect_timeout_ms = 3000
+request_timeout_ms = 10000
 
 [logging]
 level = "info"
-file = "logs/broker.log"
+# Logs go to the console unless a file is named.
+# file = "logs/broker.log"

@@ -1,56 +1,90 @@
+use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use common::error::network_error::NetworkError;
+use common::logging::logger::Logger;
+use common::protocol::protocol_registry::ProtocolRegistry;
 use tokio::net::TcpListener;
-use tokio::sync::Mutex;
+use tokio::task::JoinSet;
 
 use crate::network::client_session::ClientSession;
-use crate::network::request_dispatcher::RequestDispatcher;
-use crate::network::server_configuration::BrokerServerConfiguration;
+use crate::network::request_router::RequestRouter;
 
-pub struct BrokerServer<D>
-where
-    D: RequestDispatcher + Send + 'static,
-{
-    configuration: BrokerServerConfiguration,
-    dispatcher: Arc<Mutex<D>>,
+const PAUSE_AFTER_FAILED_ACCEPT: Duration = Duration::from_millis(100);
+
+#[derive(Debug, Clone)]
+pub struct ServerSettings {
+    pub max_frame_bytes: usize,
+    /// Reading from a connection pauses while this many of its requests are being answered.
+    pub max_in_flight_requests_per_connection: usize,
+    pub handshake_timeout: Duration,
 }
 
-impl<D> BrokerServer<D>
-where
-    D: RequestDispatcher + Send + 'static,
-{
-    pub fn new(configuration: BrokerServerConfiguration, dispatcher: D) -> Self {
+pub struct BrokerServer {
+    listener: TcpListener,
+    accepted_protocols: Arc<ProtocolRegistry>,
+    router: Arc<RequestRouter>,
+    settings: ServerSettings,
+    logger: Arc<dyn Logger>,
+}
+
+impl BrokerServer {
+    pub fn new(
+        listener: TcpListener,
+        accepted_protocols: Arc<ProtocolRegistry>,
+        router: Arc<RequestRouter>,
+        settings: ServerSettings,
+        logger: Arc<dyn Logger>,
+    ) -> Self {
         Self {
-            configuration,
-            dispatcher: Arc::new(Mutex::new(dispatcher)),
+            listener,
+            accepted_protocols,
+            router,
+            settings,
+            logger,
         }
     }
 
-    pub async fn run(&self) -> Result<(), NetworkError> {
-        let listener = TcpListener::bind(self.configuration.bind_address())
-            .await
-            .map_err(|error| NetworkError::new(format!("Failed to bind broker server: {error}")))?;
+    pub async fn bind(address: &str) -> Result<TcpListener, NetworkError> {
+        TcpListener::bind(address).await.map_err(|error| {
+            NetworkError::with_cause(format!("Failed to listen on {address}"), error)
+        })
+    }
 
+    /// Serves connections until the task is cancelled, which also closes every open session.
+    pub async fn serve(self) {
+        let mut sessions = JoinSet::new();
         loop {
-            let (stream, _) = listener
-                .accept()
-                .await
-                .map_err(|error| NetworkError::new(format!("Failed to accept client: {error}")))?;
-
-            let dispatcher = Arc::clone(&self.dispatcher);
-            let max_frame_bytes = self.configuration.max_frame_bytes();
-
-            tokio::spawn(async move {
-                match ClientSession::new(stream, max_frame_bytes, dispatcher) {
-                    Ok(mut session) => {
-                        if let Err(error) = session.run().await {
-                            eprintln!("Client session ended with error: {error}");
-                        }
-                    }
-                    Err(error) => eprintln!("Failed to create client session: {error}"),
+            match self.listener.accept().await {
+                Ok((stream, client_address)) => {
+                    while sessions.try_join_next().is_some() {}
+                    sessions.spawn(self.serve_session(stream, client_address));
                 }
-            });
+                Err(error) => {
+                    self.logger
+                        .warn(&format!("Failed to accept a connection: {error}"));
+                    tokio::time::sleep(PAUSE_AFTER_FAILED_ACCEPT).await;
+                }
+            }
+        }
+    }
+
+    fn serve_session(
+        &self,
+        stream: tokio::net::TcpStream,
+        client_address: SocketAddr,
+    ) -> impl Future<Output = ()> + Send + 'static {
+        let session = ClientSession {
+            accepted_protocols: Arc::clone(&self.accepted_protocols),
+            router: Arc::clone(&self.router),
+            settings: self.settings.clone(),
+        };
+        let logger = Arc::clone(&self.logger);
+        async move {
+            if let Err(error) = session.serve(stream).await {
+                logger.debug(&format!("Connection from {client_address} ended: {error}"));
+            }
         }
     }
 }

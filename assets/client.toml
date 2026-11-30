@@ -1,0 +1,42 @@
+# Settings for producers, consumers and admin commands. Every setting shows its default and
+# can also be set as ES_<SECTION>_<KEY> or on the command line as --<section>.<key> <value>.
+
+[client]
+# One reachable broker is enough; the rest of the cluster is discovered from it.
+bootstrap_servers = "127.0.0.1:9092"
+# Must be one of the broker's network.accepted_protocols.
+protocol = "binary"
+connect_timeout_ms = 3000
+request_timeout_ms = 10000
+max_frame_bytes = 16777216
+# Requests that fail because leadership is moving are retried with a doubling backoff.
+# The defaults keep retrying for about 11 seconds, long enough to ride out a broker failure
+# with the broker's default session and election timeouts.
+retry_max_attempts = 10
+retry_initial_backoff_ms = 100
+retry_max_backoff_ms = 2000
+metadata_max_age_ms = 30000
+
+[producer]
+# "all":    acknowledged once every in-sync replica has the record (no loss on leader failure).
+# "leader": acknowledged once the leader has it (faster, can lose the record if the leader fails).
+acks = "all"
+replication_timeout_ms = 5000
+# How long a batch waits for more records before it is sent.
+linger_ms = 0
+batch_max_records = 500
+batch_max_bytes = 1048576
+# "key_hash" keeps records with the same key in one partition; "round_robin" spreads all records.
+partitioner = "key_hash"
+
+[consumer]
+group_id = "default"
+session_timeout_ms = 10000
+heartbeat_interval_ms = 1000
+# Where to start when the group has no committed offset: "earliest" or "latest".
+auto_offset_reset = "earliest"
+fetch_max_records = 500
+fetch_max_bytes = 1048576
+fetch_max_wait_ms = 500
+enable_auto_commit = false
+auto_commit_interval_ms = 5000

@@ -1,4 +1,7 @@
 use std::fmt::{Display, Formatter};
+use std::str::FromStr;
+
+use crate::error::application_error::ApplicationError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LogLevel {
@@ -9,14 +12,34 @@ pub enum LogLevel {
     Error,
 }
 
+impl LogLevel {
+    const NAMES: [(LogLevel, &'static str); 5] = [
+        (LogLevel::Trace, "TRACE"),
+        (LogLevel::Debug, "DEBUG"),
+        (LogLevel::Info, "INFO"),
+        (LogLevel::Warn, "WARN"),
+        (LogLevel::Error, "ERROR"),
+    ];
+}
+
 impl Display for LogLevel {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        match self {
-            LogLevel::Trace => write!(f, "TRACE"),
-            LogLevel::Debug => write!(f, "DEBUG"),
-            LogLevel::Info => write!(f, "INFO"),
-            LogLevel::Warn => write!(f, "WARN"),
-            LogLevel::Error => write!(f, "ERROR"),
-        }
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        let name = Self::NAMES
+            .iter()
+            .find(|(level, _)| level == self)
+            .map_or("UNKNOWN", |(_, name)| name);
+        formatter.write_str(name)
+    }
+}
+
+impl FromStr for LogLevel {
+    type Err = ApplicationError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::NAMES
+            .iter()
+            .find(|(_, name)| name.eq_ignore_ascii_case(value))
+            .map(|(level, _)| *level)
+            .ok_or_else(|| ApplicationError::new(format!("Unknown log level '{value}'")))
     }
 }

@@ -1,49 +1,69 @@
-use std::net::{IpAddr, SocketAddr};
+use std::str::FromStr;
+use std::time::Duration;
 
-use common::error::consumer_error::ConsumerError;
+use common::configuration::configuration::Configuration;
+use common::error::application_error::ApplicationError;
+use common::error::configuration_error::ConfigurationError;
 use common::models::identifiers::ConsumerGroupId;
 
+/// Where to start reading a partition for which the group has no committed offset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OffsetReset {
+    Earliest,
+    Latest,
+}
+
+impl FromStr for OffsetReset {
+    type Err = ApplicationError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "earliest" => Ok(Self::Earliest),
+            "latest" => Ok(Self::Latest),
+            other => Err(ApplicationError::new(format!(
+                "Unknown offset reset '{other}', expected 'earliest' or 'latest'"
+            ))),
+        }
+    }
+}
+
+/// The `[consumer]` section.
 #[derive(Debug, Clone)]
 pub struct ConsumerConfiguration {
-    broker_address: SocketAddr,
-    group_id: ConsumerGroupId,
-    max_frame_bytes: usize,
+    pub group_id: ConsumerGroupId,
+    /// The group gives this consumer's partitions away after this long without a heartbeat.
+    pub session_timeout: Duration,
+    pub heartbeat_interval: Duration,
+    pub offset_reset: OffsetReset,
+    pub fetch_max_records: u32,
+    pub fetch_max_bytes: u32,
+    /// How long a poll waits for new records when none are available.
+    pub fetch_max_wait: Duration,
+    /// `None` leaves committing entirely to the application.
+    pub auto_commit_interval: Option<Duration>,
 }
 
 impl ConsumerConfiguration {
-    pub fn new(
-        host: &str,
-        port: u16,
-        group_id: &str,
-        max_frame_bytes: usize,
-    ) -> Result<Self, ConsumerError> {
-        if max_frame_bytes == 0 {
-            return Err(ConsumerError::new(
-                "max_frame_bytes must be greater than zero",
-            ));
-        }
-        let ip = host
-            .parse::<IpAddr>()
-            .map_err(|error| ConsumerError::new(format!("Invalid broker host: {error}")))?;
-        let group_id = ConsumerGroupId::new(group_id.to_string())
-            .map_err(|error| ConsumerError::new(error.to_string()))?;
+    pub fn from_configuration(configuration: &Configuration) -> Result<Self, ConfigurationError> {
+        let auto_commit_enabled = configuration.parsed_or("consumer.enable_auto_commit", false)?;
+        let auto_commit_interval =
+            configuration.milliseconds_or("consumer.auto_commit_interval_ms", 5_000)?;
 
         Ok(Self {
-            broker_address: SocketAddr::new(ip, port),
-            group_id,
-            max_frame_bytes,
+            group_id: configuration.parsed_or(
+                "consumer.group_id",
+                ConsumerGroupId::new("default").expect("the default group id is valid"),
+            )?,
+            session_timeout: configuration
+                .milliseconds_or("consumer.session_timeout_ms", 10_000)?,
+            heartbeat_interval: configuration
+                .milliseconds_or("consumer.heartbeat_interval_ms", 1_000)?,
+            offset_reset: configuration
+                .parsed_or("consumer.auto_offset_reset", OffsetReset::Earliest)?,
+            fetch_max_records: configuration.parsed_or("consumer.fetch_max_records", 500)?,
+            fetch_max_bytes: configuration.parsed_or("consumer.fetch_max_bytes", 1_048_576)?,
+            fetch_max_wait: configuration.milliseconds_or("consumer.fetch_max_wait_ms", 500)?,
+            auto_commit_interval: auto_commit_enabled.then_some(auto_commit_interval),
         })
-    }
-
-    pub fn broker_address(&self) -> SocketAddr {
-        self.broker_address
-    }
-
-    pub fn group_id(&self) -> &ConsumerGroupId {
-        &self.group_id
-    }
-
-    pub fn max_frame_bytes(&self) -> usize {
-        self.max_frame_bytes
     }
 }

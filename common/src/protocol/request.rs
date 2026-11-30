@@ -1,204 +1,56 @@
-use crate::models::identifiers::{ConsumerGroupId, Offset, PartitionId, TopicName};
-use crate::models::record::{RecordKey, RecordPayload};
-use crate::protocol::request_type::RequestType;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone)]
+use crate::models::identifiers::{Offset, PartitionId, TopicName};
+use crate::models::partition::TopicPartition;
+use crate::models::record::{Acknowledgement, NewRecord};
+use crate::protocol::consensus::ConsensusRequest;
+use crate::protocol::controller::ForwardableControllerRequest;
+use crate::protocol::replication::ReplicaFetchRequest;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
-    correlation_id: u32,
-    payload: RequestPayload,
+    pub correlation_id: u32,
+    pub payload: RequestPayload,
 }
 
-impl Request {
-    pub fn new(correlation_id: u32, payload: RequestPayload) -> Self {
-        Self {
-            correlation_id,
-            payload,
-        }
-    }
-
-    pub fn correlation_id(&self) -> u32 {
-        self.correlation_id
-    }
-
-    pub fn request_type(&self) -> RequestType {
-        self.payload.request_type()
-    }
-
-    pub fn payload(&self) -> &RequestPayload {
-        &self.payload
-    }
-
-    pub fn into_payload(self) -> RequestPayload {
-        self.payload
-    }
-}
-
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RequestPayload {
+    Metadata,
     Produce(ProduceRequest),
     Fetch(FetchRequest),
-    CreateTopic(CreateTopicRequest),
-    CommitOffset(CommitOffsetRequest),
-    ListTopics,
+    ListOffsets(ListOffsetsRequest),
+    /// Accepted by every broker and forwarded to the active controller.
+    Controller(ForwardableControllerRequest),
+    ReplicaFetch(ReplicaFetchRequest),
+    Consensus(ConsensusRequest),
 }
 
-impl RequestPayload {
-    pub fn request_type(&self) -> RequestType {
-        match self {
-            RequestPayload::Produce(_) => RequestType::Produce,
-            RequestPayload::Fetch(_) => RequestType::Fetch,
-            RequestPayload::CreateTopic(_) => RequestType::CreateTopic,
-            RequestPayload::CommitOffset(_) => RequestType::CommitOffset,
-            RequestPayload::ListTopics => RequestType::ListTopics,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProduceRequest {
-    topic: TopicName,
-    partition_id: PartitionId,
-    key: Option<RecordKey>,
-    payload: RecordPayload,
+    pub partition: TopicPartition,
+    pub records: Vec<NewRecord>,
+    pub acknowledgement: Acknowledgement,
+    pub replication_timeout_ms: u64,
 }
 
-impl ProduceRequest {
-    pub fn new(
-        topic: TopicName,
-        partition_id: PartitionId,
-        key: Option<RecordKey>,
-        payload: RecordPayload,
-    ) -> Self {
-        Self {
-            topic,
-            partition_id,
-            key,
-            payload,
-        }
-    }
-
-    pub fn topic(&self) -> &TopicName {
-        &self.topic
-    }
-
-    pub fn partition_id(&self) -> PartitionId {
-        self.partition_id
-    }
-
-    pub fn key(&self) -> Option<&RecordKey> {
-        self.key.as_ref()
-    }
-
-    pub fn payload(&self) -> &RecordPayload {
-        &self.payload
-    }
-}
-
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FetchRequest {
-    topic: TopicName,
-    partition_id: PartitionId,
-    offset: Offset,
-    max_records: u32,
+    pub partition: TopicPartition,
+    pub offset: Offset,
+    pub max_records: u32,
+    pub max_bytes: u32,
+    pub max_wait_ms: u64,
 }
 
-impl FetchRequest {
-    pub fn new(
-        topic: TopicName,
-        partition_id: PartitionId,
-        offset: Offset,
-        max_records: u32,
-    ) -> Self {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListOffsetsRequest {
+    pub partition: TopicPartition,
+}
+
+impl ListOffsetsRequest {
+    pub fn new(topic: TopicName, partition_id: PartitionId) -> Self {
         Self {
-            topic,
-            partition_id,
-            offset,
-            max_records,
+            partition: TopicPartition::new(topic, partition_id),
         }
-    }
-
-    pub fn topic(&self) -> &TopicName {
-        &self.topic
-    }
-
-    pub fn partition_id(&self) -> PartitionId {
-        self.partition_id
-    }
-
-    pub fn offset(&self) -> Offset {
-        self.offset
-    }
-
-    pub fn max_records(&self) -> u32 {
-        self.max_records
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct CreateTopicRequest {
-    topic: TopicName,
-    partition_count: u32,
-    segment_max_bytes: u64,
-}
-
-impl CreateTopicRequest {
-    pub fn new(topic: TopicName, partition_count: u32, segment_max_bytes: u64) -> Self {
-        Self {
-            topic,
-            partition_count,
-            segment_max_bytes,
-        }
-    }
-
-    pub fn topic(&self) -> &TopicName {
-        &self.topic
-    }
-
-    pub fn partition_count(&self) -> u32 {
-        self.partition_count
-    }
-
-    pub fn segment_max_bytes(&self) -> u64 {
-        self.segment_max_bytes
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct CommitOffsetRequest {
-    group_id: ConsumerGroupId,
-    topic: TopicName,
-    partition_id: PartitionId,
-    offset: Offset,
-}
-
-impl CommitOffsetRequest {
-    pub fn new(
-        group_id: ConsumerGroupId,
-        topic: TopicName,
-        partition_id: PartitionId,
-        offset: Offset,
-    ) -> Self {
-        Self {
-            group_id,
-            topic,
-            partition_id,
-            offset,
-        }
-    }
-
-    pub fn group_id(&self) -> &ConsumerGroupId {
-        &self.group_id
-    }
-
-    pub fn topic(&self) -> &TopicName {
-        &self.topic
-    }
-
-    pub fn partition_id(&self) -> PartitionId {
-        self.partition_id
-    }
-
-    pub fn offset(&self) -> Offset {
-        self.offset
     }
 }

@@ -4,10 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-
-common = { path = "../common"}
 broker = { path = "../broker" }
-producer = { path = "../producer" }
+client = { path = "../client" }
+common = { path = "../common" }
 consumer = { path = "../consumer" }
 dirs = "6.0.0"
+producer = { path = "../producer" }
 tokio = { version = "1.53.1", features = ["full"] }

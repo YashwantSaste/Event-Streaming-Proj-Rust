@@ -4,6 +4,7 @@ use super::resolver::WorkspaceResolver;
 use super::validator::WorkspaceValidator;
 use crate::base::cli_error::CliError;
 use crate::base::command_result::CommandResult;
+use crate::command::command_utils::active_workspace_file;
 use crate::templates::workspace_template_generator::WorkspaceTemplateGenerator;
 use crate::workspace::directory::Directory;
 
@@ -36,9 +37,9 @@ impl WorkspaceInitializer {
         self.template_generator.generate(&workspace)?;
 
         // Set the active workspace
-        if let Some(home) = dirs::home_dir() {
-            let active_ws_file = home.join(".es_workspace");
-            if let Err(e) = std::fs::write(&active_ws_file, workspace.root().display().to_string()) {
+        if let Some(active_workspace_file) = active_workspace_file() {
+            let workspace_root = workspace.root().display().to_string();
+            if let Err(e) = std::fs::write(&active_workspace_file, workspace_root) {
                 eprintln!("Warning: Failed to set active workspace: {}", e);
             }
         }

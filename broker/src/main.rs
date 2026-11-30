@@ -1,10 +1,11 @@
-use std::path::PathBuf;
+use std::path::Path;
 
 use broker::application::broker_application::BrokerApplication;
 use broker::application::broker_configuration::BrokerConfiguration;
-use common::configuration::configuration_reader::ConfigurationReader;
-use common::configuration::toml_configuration_reader::TomlConfigurationReader;
-use common::filesystem::local_file_system::LocalFileSystem;
+use common::configuration::command_line_arguments::CommandLineArguments;
+use common::configuration::layered_configuration::LayeredConfiguration;
+
+const DEFAULT_CONFIGURATION_FILE: &str = "assets/broker.toml";
 
 #[tokio::main]
 async fn main() {
@@ -15,24 +16,14 @@ async fn main() {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let config_path = parse_config_path();
-    let reader = TomlConfigurationReader::new(LocalFileSystem::new(), config_path);
-    let configuration = reader.read()?;
+    let arguments = CommandLineArguments::from_environment();
+    let configuration_file = match arguments.option("config") {
+        Some(named_file) => Some(Path::new(named_file)),
+        None => Some(Path::new(DEFAULT_CONFIGURATION_FILE)).filter(|default| default.exists()),
+    };
+    let configuration = LayeredConfiguration::load(configuration_file, &arguments, &[])?;
     let broker_configuration = BrokerConfiguration::from_configuration(&configuration)?;
-    let application = BrokerApplication::new(broker_configuration);
-    application.run().await?;
+
+    BrokerApplication::new(broker_configuration).run().await?;
     Ok(())
-}
-
-fn parse_config_path() -> PathBuf {
-    let mut args = std::env::args().skip(1);
-    while let Some(argument) = args.next() {
-        if argument == "--config" {
-            if let Some(path) = args.next() {
-                return PathBuf::from(path);
-            }
-        }
-    }
-
-    PathBuf::from("assets/broker.toml")
 }
