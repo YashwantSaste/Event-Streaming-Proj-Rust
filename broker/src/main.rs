@@ -22,7 +22,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         None => Some(Path::new(DEFAULT_CONFIGURATION_FILE)).filter(|default| default.exists()),
     };
     let configuration = LayeredConfiguration::load(configuration_file, &arguments, &[])?;
-    let broker_configuration = BrokerConfiguration::from_configuration(&configuration)?;
+    let mut broker_configuration = BrokerConfiguration::from_configuration(&configuration)?;
+    if let Some(configuration_file) = configuration_file {
+        broker_configuration = broker_configuration.read_from_file(configuration_file);
+    }
 
     BrokerApplication::new(broker_configuration).run().await?;
     Ok(())

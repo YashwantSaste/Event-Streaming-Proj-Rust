@@ -74,6 +74,15 @@ impl PartitionLog {
         self.active_segment().next_offset()
     }
 
+    pub fn size_bytes(&self) -> u64 {
+        self.segments.iter().map(Segment::size_bytes).sum()
+    }
+
+    /// Applies to the segments started from now on.
+    pub fn set_segment_max_bytes(&mut self, segment_max_bytes: u64) {
+        self.settings.segment_max_bytes = segment_max_bytes;
+    }
+
     pub fn latest_epoch(&self) -> Option<LeaderEpoch> {
         self.epochs.latest_epoch()
     }

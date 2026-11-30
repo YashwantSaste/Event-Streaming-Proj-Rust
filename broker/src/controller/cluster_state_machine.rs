@@ -9,11 +9,11 @@ use common::models::cluster::{
 use common::models::consumer_group::GroupMembership;
 use common::models::identifiers::{BrokerId, ConsumerGroupId, LeaderEpoch, TopicName};
 use common::models::partition::PartitionOffset;
-use common::models::topic::TopicConfiguration;
+use common::models::topic::{TopicConfiguration, TopicSettings};
 use common::protocol::consensus::{ReplicatedCommand, StateSnapshot};
 use common::protocol::controller::{
     BrokerRegistration, CommitOffsetsRequest, ControllerResponse, FetchCommittedOffsetsRequest,
-    GroupMember, InSyncReplicasChange, JoinGroupRequest,
+    GroupDescription, GroupMember, InSyncReplicasChange, JoinGroupRequest,
 };
 use common::protocol::error_code::ErrorCode;
 use common::serialization::CompactBinary;
@@ -110,6 +110,9 @@ impl ClusterStateMachine {
                 topic,
                 configuration,
             } => return self.create_topic(topic, configuration),
+            MetadataCommand::AlterTopic { topic, settings } => {
+                self.alter_topic(&topic, &settings)?
+            }
             MetadataCommand::AlterInSyncReplicas(change) => self.alter_in_sync_replicas(change)?,
             MetadataCommand::JoinGroup(request) => return Ok(self.join_group(request)),
             MetadataCommand::LeaveGroup(member) => self.leave_group(&member),
@@ -216,6 +219,43 @@ impl ClusterStateMachine {
             .insert(topic.clone(), topic_metadata);
         self.rebalance_groups_subscribed_to(&topic);
         Ok(ControllerResponse::TopicCreated(topic))
+    }
+
+    /// Partition count and replication factor describe where the data lives and stay fixed;
+    /// everything else takes effect while the topic is in use.
+    fn alter_topic(
+        &mut self,
+        topic: &TopicName,
+        settings: &TopicSettings,
+    ) -> Result<(), BrokerError> {
+        let current = self.state.cluster.topics.get(topic).ok_or_else(|| {
+            BrokerError::new(
+                ErrorCode::UnknownTopicOrPartition,
+                format!("Topic '{topic}' does not exist"),
+            )
+        })?;
+        let moves_data =
+            settings.partition_count.is_some() || settings.replication_factor.is_some();
+        if moves_data {
+            return Err(BrokerError::new(
+                ErrorCode::InvalidRequest,
+                "The partition count and replication factor of a topic cannot be changed",
+            ));
+        }
+
+        let altered = settings.or_defaults(&current.configuration).validated()?;
+        if let Some(topic) = self.changing_cluster().topics.get_mut(topic) {
+            topic.configuration = altered;
+        }
+        Ok(())
+    }
+
+    pub fn describe_groups(&self) -> Vec<GroupDescription> {
+        self.state
+            .consumer_groups
+            .iter()
+            .map(|(group_id, group)| group.describe(group_id))
+            .collect()
     }
 
     fn alter_in_sync_replicas(&mut self, change: InSyncReplicasChange) -> Result<(), BrokerError> {

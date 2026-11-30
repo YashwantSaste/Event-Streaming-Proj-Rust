@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use client::admin_client::AdminClient;
 use common::error::protocol_error::ProtocolError;
+use common::logging::log_level::LogLevel;
 use common::models::identifiers::BrokerId;
 use common::models::partition::TopicPartition;
 use common::models::record::{NewRecord, RecordKey, RecordPayload};
@@ -426,5 +427,112 @@ async fn a_broker_that_was_down_catches_up_on_metadata_from_a_snapshot() {
         knows_all.then_some(())
     })
     .await;
+    cluster.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operator_inspects_a_broker_and_changes_settings_while_it_runs() {
+    let protocols = ProtocolRegistry::with_built_in_protocols();
+    let recording_logs = [("logging.level", "info")];
+    let cluster = TestCluster::start_customized(1, &recording_logs, protocols).await;
+    let admin = cluster.admin();
+    let broker = BrokerId::new(1);
+    let audit = cluster
+        .create_topic("audit", replicated_topic(1, 1, 1))
+        .await;
+    let audit_partition = partition("audit", 0);
+    produce_all(
+        &cluster.producer(&[]),
+        &audit_partition,
+        &numbered("entry", 0..3),
+    )
+    .await;
+    let mut auditor = cluster.consumer(&[("consumer.group_id", "auditors")]);
+    auditor.subscribe(vec![audit.clone()]).await.unwrap();
+    consume_payloads(&mut auditor, 3).await;
+    auditor.commit().await.unwrap();
+
+    let status = admin.broker_status(broker).await.unwrap();
+    let audit_status = &status.partitions[0];
+    assert!(status.metadata_is_current);
+    assert_eq!(status.controller_id, Some(broker));
+    assert_eq!(status.traffic.records_produced, 3);
+    assert!(status.traffic.records_fetched >= 3);
+    assert!(audit_status.is_leader && audit_status.size_bytes > 0);
+    assert_eq!(audit_status.high_watermark.value(), 3);
+
+    let logged = admin
+        .broker_logs(broker, 0, 100, LogLevel::Info)
+        .await
+        .unwrap();
+    assert!(
+        logged
+            .iter()
+            .any(|line| line.message.contains("Leading audit-0"))
+    );
+    let last_seen = logged.last().unwrap().sequence;
+    let nothing_new = admin
+        .broker_logs(broker, last_seen, 100, LogLevel::Info)
+        .await;
+    assert!(nothing_new.unwrap().is_empty());
+
+    let groups = admin.describe_groups().await.unwrap();
+    let auditors = groups
+        .iter()
+        .find(|group| group.group_id.as_str() == "auditors")
+        .unwrap();
+    assert_eq!(auditors.members.len(), 1);
+    assert_eq!(
+        auditors.members[0].assigned_partitions,
+        [audit_partition.clone()]
+    );
+    assert_eq!(auditors.committed_offsets[0].offset.value(), 3);
+
+    let allow_unclean_election = TopicSettings {
+        unclean_leader_election: Some(true),
+        ..TopicSettings::default()
+    };
+    admin
+        .alter_topic(audit.clone(), allow_unclean_election)
+        .await
+        .unwrap();
+    let altered = admin.describe_cluster().await.unwrap().cluster.topics[&audit].clone();
+    assert!(altered.configuration.unclean_leader_election);
+    let more_partitions = TopicSettings {
+        partition_count: Some(5),
+        ..TopicSettings::default()
+    };
+    let refused = admin.alter_topic(audit, more_partitions).await.unwrap_err();
+    assert_eq!(refused.error_code(), Some(ErrorCode::InvalidRequest));
+
+    let running_with = admin.broker_configuration(broker).await.unwrap();
+    assert_eq!(running_with.effective_settings["broker.id"], "1");
+    assert_eq!(
+        running_with.effective_settings["storage.sync_on_append"],
+        "false"
+    );
+    assert_eq!(
+        running_with.effective_settings["network.accepted_protocols"],
+        "binary,json"
+    );
+    let unusable = "[broker]\nport = not-a-port\n".to_string();
+    let rejected = admin
+        .write_broker_configuration(broker, unusable)
+        .await
+        .unwrap_err();
+    assert_eq!(rejected.error_code(), Some(ErrorCode::InvalidRequest));
+    let for_next_start = "[broker]\nport = 9999\n".to_string();
+    admin
+        .write_broker_configuration(broker, for_next_start.clone())
+        .await
+        .unwrap();
+    let after_edit = admin.broker_configuration(broker).await.unwrap();
+    assert_eq!(after_edit.file_content, Some(for_next_start.clone()));
+    assert_eq!(
+        after_edit.effective_settings,
+        running_with.effective_settings
+    );
+    let on_disk = std::fs::read_to_string(cluster.broker_configuration_file(1)).unwrap();
+    assert_eq!(on_disk, for_next_start);
     cluster.stop().await;
 }

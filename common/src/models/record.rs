@@ -58,6 +58,10 @@ pub struct Record {
 }
 
 impl Record {
+    pub fn size_in_bytes(&self) -> usize {
+        self.key.as_ref().map_or(0, |key| key.bytes().len()) + self.payload.bytes().len()
+    }
+
     pub fn stored(new_record: NewRecord, offset: Offset, leader_epoch: LeaderEpoch) -> Self {
         Self {
             offset,

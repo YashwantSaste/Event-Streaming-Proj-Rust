@@ -14,6 +14,8 @@ pub enum ClientErrorKind {
     /// The broker could not be reached or did not answer in time.
     Network,
     InvalidInput,
+    /// The request names something the cluster does not have, such as a broker id.
+    NotFound,
     UnexpectedResponse,
 }
 
@@ -42,6 +44,10 @@ impl ClientError {
         )
     }
 
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
     pub fn kind(&self) -> ClientErrorKind {
         self.kind
     }
@@ -57,7 +63,9 @@ impl ClientError {
         match self.kind {
             ClientErrorKind::Broker(code) => code.is_retriable(),
             ClientErrorKind::Network => true,
-            ClientErrorKind::InvalidInput | ClientErrorKind::UnexpectedResponse => false,
+            ClientErrorKind::InvalidInput
+            | ClientErrorKind::NotFound
+            | ClientErrorKind::UnexpectedResponse => false,
         }
     }
 }

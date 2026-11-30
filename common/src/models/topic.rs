@@ -65,4 +65,8 @@ impl TopicSettings {
             segment_max_bytes: self.segment_max_bytes.unwrap_or(defaults.segment_max_bytes),
         }
     }
+
+    pub fn are_in_effect(&self, configuration: &TopicConfiguration) -> bool {
+        self.or_defaults(configuration) == *configuration
+    }
 }

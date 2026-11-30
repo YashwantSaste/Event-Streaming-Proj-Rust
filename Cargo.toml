@@ -1,3 +1,3 @@
 [workspace]
 resolver = "3"
-members = ["broker", "client", "consumer", "producer", "common", "cli"]
+members = ["broker", "client", "consumer", "producer", "common", "cli", "gateway"]

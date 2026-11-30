@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::cluster::BrokerAddress;
 use crate::models::consumer_group::{GroupMemberGeneration, GroupMembership};
-use crate::models::identifiers::{BrokerId, ConsumerGroupId, ConsumerId, LeaderEpoch, TopicName};
+use crate::models::identifiers::{
+    BrokerId, ConsumerGroupId, ConsumerId, GroupGeneration, LeaderEpoch, TopicName,
+};
 use crate::models::partition::{PartitionOffset, TopicPartition};
 use crate::models::topic::TopicSettings;
 
@@ -24,12 +26,15 @@ impl ForwardableControllerRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ControllerRequest {
-    CreateTopic(CreateTopicRequest),
+    CreateTopic(TopicSettingsRequest),
+    /// Changes the settings of an existing topic that can change while it is in use.
+    AlterTopic(TopicSettingsRequest),
     JoinGroup(JoinGroupRequest),
     LeaveGroup(GroupMember),
     GroupHeartbeat(GroupMember),
     CommitOffsets(CommitOffsetsRequest),
     FetchCommittedOffsets(FetchCommittedOffsetsRequest),
+    DescribeGroups,
     BrokerHeartbeat(BrokerRegistration),
     AlterInSyncReplicas(InSyncReplicasChange),
 }
@@ -40,10 +45,26 @@ pub enum ControllerResponse {
     TopicCreated(TopicName),
     GroupMembership(GroupMembership),
     CommittedOffsets(Vec<PartitionOffset>),
+    Groups(Vec<GroupDescription>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CreateTopicRequest {
+pub struct GroupDescription {
+    pub group_id: ConsumerGroupId,
+    pub generation: GroupGeneration,
+    pub members: Vec<GroupMemberDescription>,
+    pub committed_offsets: Vec<PartitionOffset>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupMemberDescription {
+    pub member_id: ConsumerId,
+    pub topics: Vec<TopicName>,
+    pub assigned_partitions: Vec<TopicPartition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicSettingsRequest {
     pub topic: TopicName,
     pub settings: TopicSettings,
 }

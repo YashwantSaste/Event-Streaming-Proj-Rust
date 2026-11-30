@@ -1,3 +1,4 @@
+use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -13,13 +14,27 @@ pub enum OffsetReset {
     Latest,
 }
 
+impl OffsetReset {
+    const EARLIEST: &'static str = "earliest";
+    const LATEST: &'static str = "latest";
+}
+
+impl Display for OffsetReset {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Earliest => Self::EARLIEST,
+            Self::Latest => Self::LATEST,
+        })
+    }
+}
+
 impl FromStr for OffsetReset {
     type Err = ApplicationError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
-            "earliest" => Ok(Self::Earliest),
-            "latest" => Ok(Self::Latest),
+            Self::EARLIEST => Ok(Self::Earliest),
+            Self::LATEST => Ok(Self::Latest),
             other => Err(ApplicationError::new(format!(
                 "Unknown offset reset '{other}', expected 'earliest' or 'latest'"
             ))),

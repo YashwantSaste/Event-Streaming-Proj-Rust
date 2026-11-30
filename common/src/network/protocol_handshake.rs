@@ -10,7 +10,7 @@ const PREAMBLE_MAGIC: [u8; 3] = *b"ESP";
 
 /// Increase this whenever a request, a response, or a model inside them changes shape.
 /// Builds that would misread each other's frames then refuse to connect instead.
-pub const MESSAGE_SCHEMA_VERSION: u8 = 1;
+pub const MESSAGE_SCHEMA_VERSION: u8 = 2;
 
 const ACCEPTED: u8 = 0;
 const UNKNOWN_PROTOCOL: u8 = 1;

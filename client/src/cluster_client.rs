@@ -4,13 +4,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::models::cluster::{BrokerAddress, ClusterMetadata};
-use common::models::identifiers::TopicName;
+use common::models::identifiers::{BrokerId, TopicName};
 use common::models::partition::TopicPartition;
 use common::network::connection_pool::ConnectionPool;
 use common::protocol::controller::{
     ControllerRequest, ControllerResponse, ForwardableControllerRequest,
 };
 use common::protocol::error_code::ErrorCode;
+use common::protocol::operations::{OperationsRequest, OperationsResponse};
 use common::protocol::protocol_registry::ProtocolRegistry;
 use common::protocol::request::RequestPayload;
 use common::protocol::response::{MetadataResponse, ResponsePayload};
@@ -123,6 +124,44 @@ impl ClusterClient {
             }
         })
         .await
+    }
+
+    /// Asks one particular broker about itself, whether or not it leads anything.
+    pub async fn ask_broker(
+        &self,
+        broker_id: BrokerId,
+        request: OperationsRequest,
+    ) -> Result<OperationsResponse, ClientError> {
+        let address = self.broker_address(broker_id).await?;
+        let response = self
+            .connections
+            .send(&address, RequestPayload::Operations(request))
+            .await?;
+        match Self::rejecting_error_response(response)? {
+            ResponsePayload::Operations(response) => Ok(response),
+            unexpected => Err(ClientError::unexpected_response(&unexpected)),
+        }
+    }
+
+    async fn broker_address(&self, broker_id: BrokerId) -> Result<BrokerAddress, ClientError> {
+        let known_address = self
+            .cluster_metadata()
+            .await?
+            .broker_address(broker_id)
+            .cloned();
+        if let Some(address) = known_address {
+            return Ok(address);
+        }
+        self.refresh_cluster_metadata()
+            .await?
+            .broker_address(broker_id)
+            .cloned()
+            .ok_or_else(|| {
+                ClientError::new(
+                    ClientErrorKind::NotFound,
+                    format!("Broker {broker_id} is not part of the cluster"),
+                )
+            })
     }
 
     async fn retrying<T, A, F>(&self, mut attempt: A) -> Result<T, ClientError>

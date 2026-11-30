@@ -5,7 +5,7 @@ use common::logging::logger::Logger;
 use common::models::identifiers::BrokerId;
 use common::models::topic::TopicConfiguration;
 use common::protocol::controller::{
-    BrokerRegistration, ControllerRequest, ControllerResponse, CreateTopicRequest, GroupMember,
+    BrokerRegistration, ControllerRequest, ControllerResponse, GroupMember, TopicSettingsRequest,
 };
 
 use crate::consensus::raft_node::RaftNode;
@@ -64,6 +64,17 @@ impl ControllerService {
 
         match request {
             ControllerRequest::CreateTopic(request) => self.create_topic(request).await,
+            ControllerRequest::AlterTopic(request) => {
+                let command = MetadataCommand::AlterTopic {
+                    topic: request.topic,
+                    settings: request.settings,
+                };
+                self.replicate(command).await
+            }
+            ControllerRequest::DescribeGroups => {
+                let groups = self.consensus.read_state(|state| state.describe_groups());
+                Ok(ControllerResponse::Groups(groups))
+            }
             ControllerRequest::JoinGroup(request) => {
                 self.group_member_sessions.touch(request.member.clone());
                 self.replicate(MetadataCommand::JoinGroup(request)).await
@@ -119,7 +130,7 @@ impl ControllerService {
 
     async fn create_topic(
         &self,
-        request: CreateTopicRequest,
+        request: TopicSettingsRequest,
     ) -> Result<ControllerResponse, BrokerError> {
         let configuration = request
             .settings

@@ -1,6 +1,7 @@
 pub mod consensus;
 pub mod controller;
 pub mod error_code;
+pub mod operations;
 pub mod protocol_registry;
 pub mod replication;
 pub mod request;

@@ -126,9 +126,7 @@ impl ReplicaManager {
         loop {
             tokio::time::sleep(self.settings.in_sync_check_interval).await;
 
-            let hosted_replicas: Vec<Arc<PartitionReplica>> =
-                self.replicas.acquire_read().values().cloned().collect();
-            for replica in hosted_replicas {
+            for replica in self.hosted_replicas() {
                 let Some(change) = replica.in_sync_replicas_change(self.settings.replica_lag_max)
                 else {
                     continue;
@@ -146,6 +144,10 @@ impl ReplicaManager {
                 }
             }
         }
+    }
+
+    pub fn hosted_replicas(&self) -> Vec<Arc<PartitionReplica>> {
+        self.replicas.acquire_read().values().cloned().collect()
     }
 
     pub fn stop_fetching_all(&self) {
@@ -170,7 +172,9 @@ impl ReplicaManager {
                     }
                 };
 
-                let min_in_sync_replicas = topic_metadata.configuration.min_in_sync_replicas;
+                let topic_configuration = &topic_metadata.configuration;
+                replica.set_segment_max_bytes(topic_configuration.segment_max_bytes);
+                let min_in_sync_replicas = topic_configuration.min_in_sync_replicas;
                 match replica.apply_metadata(partition_metadata, min_in_sync_replicas) {
                     RoleChange::Unchanged => {}
                     RoleChange::BecameLeader => {

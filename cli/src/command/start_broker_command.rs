@@ -32,7 +32,8 @@ impl BaseCommand for StartBrokerCommand {
             &configuration,
             &self.workspace_root,
         )
-        .map_err(invalid_arguments)?;
+        .map_err(invalid_arguments)?
+        .read_from_file(&self.config_path);
 
         runtime()?
             .block_on(BrokerApplication::new(broker_configuration).run())

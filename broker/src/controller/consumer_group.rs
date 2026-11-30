@@ -3,8 +3,11 @@ use std::time::Duration;
 
 use common::models::cluster::ClusterMetadata;
 use common::models::consumer_group::{GroupMemberGeneration, GroupMembership};
-use common::models::identifiers::{ConsumerId, GroupGeneration, Offset, TopicName};
+use common::models::identifiers::{
+    ConsumerGroupId, ConsumerId, GroupGeneration, Offset, TopicName,
+};
 use common::models::partition::{PartitionOffset, TopicPartition};
+use common::protocol::controller::{GroupDescription, GroupMemberDescription};
 use common::protocol::error_code::ErrorCode;
 use serde::{Deserialize, Serialize};
 
@@ -109,6 +112,30 @@ impl ConsumerGroup {
                 Some(PartitionOffset::new(partition.clone(), *offset))
             })
             .collect()
+    }
+
+    pub fn describe(&self, group_id: &ConsumerGroupId) -> GroupDescription {
+        let members = self
+            .members
+            .iter()
+            .map(|(member_id, subscription)| GroupMemberDescription {
+                member_id: member_id.clone(),
+                topics: subscription.topics.clone(),
+                assigned_partitions: self.assignments.get(member_id).cloned().unwrap_or_default(),
+            })
+            .collect();
+        let committed_offsets = self
+            .committed_offsets
+            .iter()
+            .map(|(partition, offset)| PartitionOffset::new(partition.clone(), *offset))
+            .collect();
+
+        GroupDescription {
+            group_id: group_id.clone(),
+            generation: self.generation,
+            members,
+            committed_offsets,
+        }
     }
 
     pub fn is_subscribed_to(&self, topic: &TopicName) -> bool {

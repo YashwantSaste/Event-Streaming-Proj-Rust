@@ -82,3 +82,5 @@ request_timeout_ms = 10000
 level = "info"
 # Logs go to the console unless a file is named.
 # file = "logs/broker.log"
+# The most recent lines are also kept in memory for the web console and the HTTP API.
+history_lines = 1000

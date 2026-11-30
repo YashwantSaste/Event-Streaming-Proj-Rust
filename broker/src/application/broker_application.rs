@@ -22,6 +22,9 @@ use crate::controller::controller_service::{ClusterConsensus, ControllerService}
 use crate::error::BrokerError;
 use crate::network::broker_server::BrokerServer;
 use crate::network::request_router::RequestRouter;
+use crate::operations::log_history::LogHistory;
+use crate::operations::operations_service::OperationsService;
+use crate::operations::traffic_meter::TrafficMeter;
 use crate::replication::replica_manager::ReplicaManager;
 
 const METADATA_DIRECTORY: &str = "metadata";
@@ -59,7 +62,12 @@ impl BrokerApplication {
     pub async fn start(self) -> Result<RunningBroker, BrokerError> {
         let configuration = self.configuration;
         let broker_id = configuration.broker_id;
-        let logger = Self::logger(&configuration);
+        let log_history = Arc::new(LogHistory::recording(
+            Self::log_destination(&configuration),
+            configuration.log_level,
+            configuration.log_history_lines,
+        ));
+        let logger: Arc<dyn Logger> = log_history.clone();
 
         let inter_broker_protocol = self
             .protocols
@@ -117,11 +125,23 @@ impl BrokerApplication {
             Arc::clone(&controller),
             Arc::clone(&logger),
         ));
+        let traffic = Arc::new(TrafficMeter::default());
+        let operations = Arc::new(OperationsService::new(
+            registration.clone(),
+            configuration.source.clone(),
+            Arc::clone(&traffic),
+            log_history,
+            Arc::clone(&replicas),
+            Arc::clone(&consensus),
+            cluster.clone(),
+        ));
         let router = Arc::new(RequestRouter::new(
             cluster,
             Arc::clone(&replicas),
             Arc::clone(&controller),
             Arc::clone(&consensus),
+            operations,
+            traffic,
             configuration.request_limits.clone(),
         ));
         let server = BrokerServer::new(
@@ -174,7 +194,7 @@ impl BrokerApplication {
         }
     }
 
-    fn logger(configuration: &BrokerConfiguration) -> Arc<dyn Logger> {
+    fn log_destination(configuration: &BrokerConfiguration) -> Arc<dyn Logger> {
         let level = configuration.log_level;
         match &configuration.log_file {
             Some(log_file) => {

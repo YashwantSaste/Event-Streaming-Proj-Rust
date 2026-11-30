@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::models::cluster::ClusterMetadata;
+use common::models::record::{NewRecord, Record};
 use common::protocol::error_code::ErrorCode;
 use common::protocol::replication::ReplicaFetchRequest;
 use common::protocol::request::{FetchRequest, ProduceRequest, RequestPayload};
@@ -11,6 +12,8 @@ use tokio::sync::watch;
 use crate::controller::controller_gateway::ControllerGateway;
 use crate::controller::controller_service::ClusterConsensus;
 use crate::error::BrokerError;
+use crate::operations::operations_service::OperationsService;
+use crate::operations::traffic_meter::TrafficMeter;
 use crate::replication::replica_manager::ReplicaManager;
 
 #[derive(Debug, Clone)]
@@ -27,6 +30,8 @@ pub struct RequestRouter {
     replicas: Arc<ReplicaManager>,
     controller: Arc<ControllerGateway>,
     consensus: Arc<ClusterConsensus>,
+    operations: Arc<OperationsService>,
+    traffic: Arc<TrafficMeter>,
     limits: RequestLimits,
 }
 
@@ -36,6 +41,8 @@ impl RequestRouter {
         replicas: Arc<ReplicaManager>,
         controller: Arc<ControllerGateway>,
         consensus: Arc<ClusterConsensus>,
+        operations: Arc<OperationsService>,
+        traffic: Arc<TrafficMeter>,
         limits: RequestLimits,
     ) -> Self {
         Self {
@@ -44,14 +51,16 @@ impl RequestRouter {
             replicas,
             controller,
             consensus,
+            operations,
+            traffic,
             limits,
         }
     }
 
     pub async fn route(&self, request: RequestPayload) -> ResponsePayload {
-        self.answer(request)
-            .await
-            .unwrap_or_else(|error| ResponsePayload::Error(error.into()))
+        let answer = self.answer(request).await;
+        self.traffic.count_request(answer.is_ok());
+        answer.unwrap_or_else(|error| ResponsePayload::Error(error.into()))
     }
 
     async fn answer(&self, request: RequestPayload) -> Result<ResponsePayload, BrokerError> {
@@ -71,6 +80,9 @@ impl RequestRouter {
             ),
             RequestPayload::Controller(request) => {
                 ResponsePayload::Controller(self.controller.handle(request).await?)
+            }
+            RequestPayload::Operations(request) => {
+                ResponsePayload::Operations(self.operations.handle(request)?)
             }
             RequestPayload::ReplicaFetch(request) => self.replica_fetch(request).await?,
             RequestPayload::Consensus(request) => {
@@ -111,6 +123,8 @@ impl RequestRouter {
 
     async fn produce(&self, request: ProduceRequest) -> Result<ProduceResponse, BrokerError> {
         let replication_timeout = self.limited_wait(request.replication_timeout_ms);
+        let record_count = request.records.len();
+        let record_bytes = request.records.iter().map(NewRecord::size_in_bytes).sum();
         let base_offset = self
             .replicas
             .hosted_replica(&request.partition)?
@@ -120,6 +134,7 @@ impl RequestRouter {
                 replication_timeout,
             )
             .await?;
+        self.traffic.count_produced(record_count, record_bytes);
         Ok(ProduceResponse { base_offset })
     }
 
@@ -134,6 +149,9 @@ impl RequestRouter {
                 self.limited_wait(request.max_wait_ms),
             )
             .await?;
+        let fetched_bytes = fetched.records.iter().map(Record::size_in_bytes).sum();
+        self.traffic
+            .count_fetched(fetched.records.len(), fetched_bytes);
         Ok(ResponsePayload::Fetch(fetched))
     }
 

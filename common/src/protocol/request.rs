@@ -5,6 +5,7 @@ use crate::models::partition::TopicPartition;
 use crate::models::record::{Acknowledgement, NewRecord};
 use crate::protocol::consensus::ConsensusRequest;
 use crate::protocol::controller::ForwardableControllerRequest;
+use crate::protocol::operations::OperationsRequest;
 use crate::protocol::replication::ReplicaFetchRequest;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +22,7 @@ pub enum RequestPayload {
     ListOffsets(ListOffsetsRequest),
     /// Accepted by every broker and forwarded to the active controller.
     Controller(ForwardableControllerRequest),
+    Operations(OperationsRequest),
     ReplicaFetch(ReplicaFetchRequest),
     Consensus(ConsensusRequest),
 }

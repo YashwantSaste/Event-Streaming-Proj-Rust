@@ -9,3 +9,4 @@ pub mod list_topics_command;
 pub mod parser;
 pub mod produce_command;
 pub mod start_broker_command;
+pub mod start_gateway_command;

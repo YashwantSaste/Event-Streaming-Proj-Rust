@@ -1,5 +1,5 @@
 use common::models::identifiers::{BrokerId, TopicName};
-use common::models::topic::TopicConfiguration;
+use common::models::topic::{TopicConfiguration, TopicSettings};
 use common::protocol::consensus::ReplicatedCommand;
 use common::protocol::controller::{
     BrokerRegistration, CommitOffsetsRequest, GroupMember, InSyncReplicasChange, JoinGroupRequest,
@@ -18,6 +18,10 @@ pub enum MetadataCommand {
     CreateTopic {
         topic: TopicName,
         configuration: TopicConfiguration,
+    },
+    AlterTopic {
+        topic: TopicName,
+        settings: TopicSettings,
     },
     AlterInSyncReplicas(InSyncReplicasChange),
     JoinGroup(JoinGroupRequest),

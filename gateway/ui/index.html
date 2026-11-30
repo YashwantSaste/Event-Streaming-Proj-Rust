@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Event Streaming Console</title>
+  <link rel="stylesheet" href="/ui/styles.css">
+</head>
+<body>
+  <header class="top-bar">
+    <h1>Event Streaming Console</h1>
+    <p id="health-summary" class="health-badge" role="status" aria-live="polite">Connecting…</p>
+    <button id="sign-out" type="button" class="quiet">Sign out</button>
+  </header>
+
+  <nav class="tabs" aria-label="Sections">
+    <button type="button" data-view="overview" aria-current="page">Overview</button>
+    <button type="button" data-view="topics">Topics</button>
+    <button type="button" data-view="groups">Consumer groups</button>
+    <button type="button" data-view="brokers">Brokers</button>
+    <button type="button" data-view="metrics">Metrics</button>
+  </nav>
+
+  <p id="notice" class="notice" role="alert" hidden></p>
+  <main id="view" tabindex="-1"></main>
+
+  <dialog id="sign-in">
+    <form method="dialog" id="sign-in-form">
+      <h2>Access token</h2>
+      <p>
+        Enter the gateway's access token. It is the value of <code>gateway.access_token</code>,
+        or the token the gateway printed when it started.
+      </p>
+      <label for="access-token">Access token</label>
+      <input id="access-token" type="password" autocomplete="current-password" required>
+      <p id="sign-in-error" class="field-error" role="alert" hidden></p>
+      <button type="submit">Sign in</button>
+    </form>
+  </dialog>
+
+  <script src="/ui/app.js" type="module"></script>
+</body>
+</html>

@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -135,8 +136,14 @@ impl TestCluster {
 
     pub async fn start_broker(&mut self, broker_id: u32) {
         let configuration = &self.broker_configurations[&broker_id];
+        let configuration_file = self.broker_configuration_file(broker_id);
+        if !configuration_file.exists() {
+            std::fs::write(&configuration_file, "# settings of a test broker\n")
+                .expect("the test directory is writable");
+        }
         let broker_configuration = BrokerConfiguration::from_configuration(configuration)
-            .expect("the test broker configuration is valid");
+            .expect("the test broker configuration is valid")
+            .read_from_file(&configuration_file);
         let broker = BrokerApplication::new(broker_configuration)
             .with_protocols(self.protocols.clone())
             .start()
@@ -232,9 +239,18 @@ impl TestCluster {
         ConsumerClient::new(self.client(&settings), consumer_configuration)
     }
 
+    pub fn broker_configuration_file(&self, broker_id: u32) -> PathBuf {
+        self.directory
+            .path()
+            .join(format!("broker-{broker_id}.toml"))
+    }
+
+    pub fn admin(&self) -> AdminClient {
+        AdminClient::new(self.client(&self.client_settings(&[])))
+    }
+
     pub async fn create_topic(&self, name: &str, settings: TopicSettings) -> TopicName {
-        let admin = AdminClient::new(self.client(&self.client_settings(&[])));
-        admin
+        self.admin()
             .create_topic(topic(name), settings)
             .await
             .expect("the topic is created")

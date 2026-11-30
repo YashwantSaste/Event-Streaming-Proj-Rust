@@ -1,20 +1,28 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Display;
 use std::str::FromStr;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::configuration::configuration_reader::ConfigurationReader;
 use crate::error::configuration_error::ConfigurationError;
+use crate::sync::PoisonTolerantMutex;
 
 /// Flat `section.key` settings, independent of whether they came from a file, the environment or the command line.
 #[derive(Debug, Clone, Default)]
 pub struct Configuration {
     values: HashMap<String, String>,
+    /// Every setting that was asked for, with the value it resolved to, defaults included.
+    /// Clones share it, so it shows what a program really runs with.
+    resolved_settings: Arc<Mutex<BTreeMap<String, String>>>,
 }
 
 impl Configuration {
     pub fn new(values: HashMap<String, String>) -> Self {
-        Self { values }
+        Self {
+            values,
+            resolved_settings: Arc::default(),
+        }
     }
 
     pub fn empty() -> Self {
@@ -30,11 +38,17 @@ impl Configuration {
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.values.get(key).map(String::as_str)
+        let value = self.values.get(key).map(String::as_str);
+        if let Some(value) = value {
+            self.remember_resolved(key, value);
+        }
+        value
     }
 
     pub fn get_or<'a>(&'a self, key: &str, default: &'a str) -> &'a str {
-        self.get(key).unwrap_or(default)
+        let value = self.get(key).unwrap_or(default);
+        self.remember_resolved(key, value);
+        value
     }
 
     pub fn contains_key(&self, key: &str) -> bool {
@@ -43,6 +57,10 @@ impl Configuration {
 
     pub fn values(&self) -> &HashMap<String, String> {
         &self.values
+    }
+
+    pub fn resolved_settings(&self) -> BTreeMap<String, String> {
+        self.resolved_settings.acquire().clone()
     }
 
     pub fn parsed<T>(&self, key: &str) -> Result<Option<T>, ConfigurationError>
@@ -61,10 +79,12 @@ impl Configuration {
 
     pub fn parsed_or<T>(&self, key: &str, default: T) -> Result<T, ConfigurationError>
     where
-        T: FromStr,
+        T: FromStr + Display,
         T::Err: Display,
     {
-        Ok(self.parsed(key)?.unwrap_or(default))
+        let value = self.parsed(key)?.unwrap_or(default);
+        self.remember_resolved(key, value.to_string());
+        Ok(value)
     }
 
     pub fn milliseconds_or(
@@ -100,6 +120,13 @@ impl Configuration {
                 })
             })
             .collect()
+    }
+
+    /// For a setting whose effective value is decided outside the lookup methods.
+    pub fn remember_resolved(&self, key: &str, value: impl Into<String>) {
+        self.resolved_settings
+            .acquire()
+            .insert(key.to_string(), value.into());
     }
 }
 

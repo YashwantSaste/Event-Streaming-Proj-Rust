@@ -8,6 +8,7 @@ use crate::models::record::Record;
 use crate::protocol::consensus::ConsensusResponse;
 use crate::protocol::controller::ControllerResponse;
 use crate::protocol::error_code::ErrorCode;
+use crate::protocol::operations::OperationsResponse;
 use crate::protocol::replication::ReplicaFetchResponse;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +24,7 @@ pub enum ResponsePayload {
     Fetch(FetchResponse),
     ListOffsets(ListOffsetsResponse),
     Controller(ControllerResponse),
+    Operations(OperationsResponse),
     ReplicaFetch(ReplicaFetchResponse),
     Consensus(ConsensusResponse),
     Error(ErrorResponse),

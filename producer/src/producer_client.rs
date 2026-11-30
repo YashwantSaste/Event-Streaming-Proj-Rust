@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use client::client_error::{ClientError, ClientErrorKind};
 use client::cluster_client::ClusterClient;
-use common::models::identifiers::{Offset, TopicName};
+use common::models::identifiers::{Offset, PartitionId, TopicName};
 use common::models::partition::TopicPartition;
 use common::models::record::{NewRecord, RecordKey, RecordPayload};
 use common::sync::PoisonTolerantMutex;
@@ -56,13 +56,37 @@ impl ProducerClient {
         key: Option<RecordKey>,
         payload: RecordPayload,
     ) -> Result<RecordMetadata, ClientError> {
+        let record = (None, NewRecord::new(key, payload));
+        let mut stored = self.send_batch(topic, vec![record]).await?;
+        stored.pop().ok_or_else(Self::batcher_stopped)
+    }
+
+    /// Sends several records of one topic and returns where each was stored, in the same order.
+    ///
+    /// All records are queued before the first acknowledgement is awaited, so they travel in
+    /// as few requests as possible and keep their order within a partition. A record without
+    /// an explicit partition is placed by the partitioner.
+    pub async fn send_batch(
+        &self,
+        topic: &TopicName,
+        records: Vec<(Option<PartitionId>, NewRecord)>,
+    ) -> Result<Vec<RecordMetadata>, ClientError> {
         let partition_count = self.cluster.partition_count(topic).await?;
-        let partition_id = self
-            .partitioner
-            .partition_for(key.as_ref(), partition_count);
-        let partition = TopicPartition::new(topic.clone(), partition_id);
-        self.send_to_partition(partition, NewRecord::new(key, payload))
-            .await
+        let mut queued = Vec::with_capacity(records.len());
+        for (explicit_partition, record) in records {
+            let partition_id = explicit_partition.unwrap_or_else(|| {
+                self.partitioner
+                    .partition_for(record.key.as_ref(), partition_count)
+            });
+            let partition = TopicPartition::new(topic.clone(), partition_id);
+            queued.push(self.queue(partition, record).await?);
+        }
+
+        let mut stored = Vec::with_capacity(queued.len());
+        for queued_record in queued {
+            stored.push(queued_record.acknowledged().await?);
+        }
+        Ok(stored)
     }
 
     pub async fn send_to_partition(
@@ -70,16 +94,23 @@ impl ProducerClient {
         partition: TopicPartition,
         record: NewRecord,
     ) -> Result<RecordMetadata, ClientError> {
+        self.queue(partition, record).await?.acknowledged().await
+    }
+
+    async fn queue(
+        &self,
+        partition: TopicPartition,
+        record: NewRecord,
+    ) -> Result<QueuedRecord, ClientError> {
         let (delivery, delivered_offset) = oneshot::channel();
         self.batcher_for(&partition)
             .send(PendingRecord { record, delivery })
             .await
             .map_err(|_| Self::batcher_stopped())?;
-
-        let offset = delivered_offset
-            .await
-            .map_err(|_| Self::batcher_stopped())??;
-        Ok(RecordMetadata { partition, offset })
+        Ok(QueuedRecord {
+            partition,
+            delivered_offset,
+        })
     }
 
     fn batcher_for(&self, partition: &TopicPartition) -> mpsc::Sender<PendingRecord> {
@@ -101,5 +132,24 @@ impl ProducerClient {
             ClientErrorKind::Network,
             "The producer stopped before the record was delivered",
         )
+    }
+}
+
+/// A record handed to its partition's batcher and not acknowledged yet.
+struct QueuedRecord {
+    partition: TopicPartition,
+    delivered_offset: oneshot::Receiver<Result<Offset, ClientError>>,
+}
+
+impl QueuedRecord {
+    async fn acknowledged(self) -> Result<RecordMetadata, ClientError> {
+        let offset = self
+            .delivered_offset
+            .await
+            .map_err(|_| ProducerClient::batcher_stopped())??;
+        Ok(RecordMetadata {
+            partition: self.partition,
+            offset,
+        })
     }
 }

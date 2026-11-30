@@ -8,6 +8,7 @@ use crate::command::init_workspace::InitCommand;
 use crate::command::list_topics_command::ListTopicsCommand;
 use crate::command::produce_command::ProduceCommand;
 use crate::command::start_broker_command::StartBrokerCommand;
+use crate::command::start_gateway_command::StartGatewayCommand;
 
 pub struct CommandFactory;
 
@@ -16,6 +17,7 @@ impl CommandFactory {
         match parsed_command.name.as_str() {
             "init" => Self::boxed::<InitCommand>(parsed_command),
             "start-broker" => Self::boxed::<StartBrokerCommand>(parsed_command),
+            "start-gateway" => Self::boxed::<StartGatewayCommand>(parsed_command),
             "create-topic" => Self::boxed::<CreateTopicCommand>(parsed_command),
             "list-topics" => Self::boxed::<ListTopicsCommand>(parsed_command),
             "describe-cluster" => Self::boxed::<DescribeClusterCommand>(parsed_command),

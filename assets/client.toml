@@ -40,3 +40,21 @@ fetch_max_bytes = 1048576
 fetch_max_wait_ms = 500
 enable_auto_commit = false
 auto_commit_interval_ms = 5000
+
+# The HTTP gateway and web console (start-gateway). It reaches the cluster with the [client],
+# [producer] and [consumer] settings above.
+[gateway]
+# Reachable from this machine only. Listen on 0.0.0.0 only behind TLS: the token is sent in clear.
+host = "127.0.0.1"
+port = 8080
+# Every caller of the API presents this as "Authorization: Bearer <token>", and the web console
+# asks for it. Left unset, a new token is generated and printed at every start.
+# access_token = "choose-a-long-random-value"
+# How often the cluster is sampled for the metrics history, and how many samples are kept in
+# memory (720 samples every 5 seconds cover one hour).
+metrics_sample_interval_ms = 5000
+metrics_history_samples = 720
+# How long one reading of the cluster is reused before the brokers are asked again.
+observation_max_age_ms = 1000
+# A consumer opened over HTTP leaves its group after this long without a request.
+consumer_idle_timeout_ms = 300000

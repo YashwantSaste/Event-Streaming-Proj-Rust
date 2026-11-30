@@ -21,6 +21,11 @@ where
         Self { file_system, path }
     }
 
+    /// Parses configuration text that does not have to come from a file.
+    pub fn parse_document(content: &str) -> Result<Configuration, ConfigurationError> {
+        Self::parse(content)
+    }
+
     fn parse(content: &str) -> Result<Configuration, ConfigurationError> {
         let mut configuration = Configuration::empty();
         let mut current_section: Option<String> = None;

@@ -1,3 +1,4 @@
+use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -56,6 +57,9 @@ pub enum PartitionerKind {
 }
 
 impl PartitionerKind {
+    const KEY_HASH: &'static str = "key_hash";
+    const ROUND_ROBIN: &'static str = "round_robin";
+
     pub fn create_partitioner(self) -> Box<dyn Partitioner> {
         match self {
             Self::KeyHash => Box::new(KeyHashPartitioner::default()),
@@ -64,13 +68,22 @@ impl PartitionerKind {
     }
 }
 
+impl Display for PartitionerKind {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::KeyHash => Self::KEY_HASH,
+            Self::RoundRobin => Self::ROUND_ROBIN,
+        })
+    }
+}
+
 impl FromStr for PartitionerKind {
     type Err = ApplicationError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
-            "key_hash" => Ok(Self::KeyHash),
-            "round_robin" => Ok(Self::RoundRobin),
+            Self::KEY_HASH => Ok(Self::KeyHash),
+            Self::ROUND_ROBIN => Ok(Self::RoundRobin),
             other => Err(ApplicationError::new(format!(
                 "Unknown partitioner '{other}', expected 'key_hash' or 'round_robin'"
             ))),

@@ -10,6 +10,7 @@ use common::models::partition::TopicPartition;
 use common::models::record::{Acknowledgement, NewRecord, Record};
 use common::protocol::controller::InSyncReplicasChange;
 use common::protocol::error_code::ErrorCode;
+use common::protocol::operations::PartitionStatus;
 use common::protocol::replication::{EpochEndOffset, ReplicaFetchRequest, ReplicaFetchResponse};
 use common::protocol::response::{FetchResponse, ListOffsetsResponse};
 use common::sync::PoisonTolerantMutex;
@@ -173,6 +174,26 @@ impl PartitionReplica {
 
     pub fn partition(&self) -> &TopicPartition {
         &self.partition
+    }
+
+    pub fn status(&self) -> PartitionStatus {
+        let state = self.state.acquire();
+        PartitionStatus {
+            partition: self.partition.clone(),
+            is_leader: matches!(state.role, ReplicaRole::Leader(_)),
+            leader_epoch: state.leader_epoch,
+            log_end_offset: state.log.log_end_offset(),
+            high_watermark: *self.high_watermark.borrow(),
+            size_bytes: state.log.size_bytes(),
+        }
+    }
+
+    /// Takes effect for the segments started from now on.
+    pub fn set_segment_max_bytes(&self, segment_max_bytes: u64) {
+        self.state
+            .acquire()
+            .log
+            .set_segment_max_bytes(segment_max_bytes);
     }
 
     /// Takes the role the controller assigned to this replica.

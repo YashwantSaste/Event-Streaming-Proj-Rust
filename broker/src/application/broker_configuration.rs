@@ -16,6 +16,7 @@ use crate::controller::controller_gateway::ForwardingSettings;
 use crate::controller::controller_service::ControllerSettings;
 use crate::network::broker_server::ServerSettings;
 use crate::network::request_router::RequestLimits;
+use crate::operations::operations_service::ConfigurationSource;
 use crate::replication::replica_manager::ReplicationSettings;
 use crate::storage::partition_log::LogSettings;
 
@@ -44,6 +45,9 @@ pub struct BrokerConfiguration {
     pub log: LogSettings,
     pub log_level: LogLevel,
     pub log_file: Option<PathBuf>,
+    /// How many recent log lines the broker keeps in memory for remote viewing.
+    pub log_history_lines: usize,
+    pub source: ConfigurationSource,
 }
 
 impl BrokerConfiguration {
@@ -72,7 +76,7 @@ impl BrokerConfiguration {
             configuration.milliseconds_or("broker.session_timeout_ms", 6_000)?;
         let default_topic = Self::default_topic(configuration)?;
 
-        Ok(Self {
+        let mut broker_configuration = Self {
             broker_id,
             bind_address: format!("{host}:{port}"),
             advertised_address,
@@ -127,21 +131,35 @@ impl BrokerConfiguration {
             log_file: configuration
                 .get("logging.file")
                 .map(|file| base_directory.join(file)),
+            log_history_lines: configuration.parsed_or("logging.history_lines", 1_000)?,
+            source: ConfigurationSource {
+                file: None,
+                base_directory: base_directory.to_path_buf(),
+                effective_settings: BTreeMap::new(),
+            },
             inter_broker_connection,
             quorum,
-        })
+        };
+        broker_configuration.source.effective_settings = configuration.resolved_settings();
+        Ok(broker_configuration)
+    }
+
+    /// Names the file the settings were read from, which lets an operator edit it remotely.
+    pub fn read_from_file(mut self, configuration_file: &Path) -> Self {
+        self.source.file = Some(configuration_file.to_path_buf());
+        self
     }
 
     fn accepted_protocols(configuration: &Configuration) -> Vec<String> {
-        let configured = configuration.list("network.accepted_protocols");
-        if configured.is_empty() {
-            vec![
+        let mut accepted = configuration.list("network.accepted_protocols");
+        if accepted.is_empty() {
+            accepted = vec![
                 BINARY_PROTOCOL_NAME.to_string(),
                 JSON_PROTOCOL_NAME.to_string(),
-            ]
-        } else {
-            configured
+            ];
         }
+        configuration.remember_resolved("network.accepted_protocols", accepted.join(","));
+        accepted
     }
 
     fn quorum_settings(
@@ -154,6 +172,11 @@ impl BrokerConfiguration {
             // Without configured voters the broker forms a single-broker cluster on its own.
             voters.insert(broker_id, advertised_address.clone());
         }
+        let listed_voters: Vec<String> = voters
+            .iter()
+            .map(|(voter, address)| format!("{voter}{VOTER_ID_SEPARATOR}{address}"))
+            .collect();
+        configuration.remember_resolved("cluster.controller_voters", listed_voters.join(","));
 
         let election_timeout_min =
             configuration.milliseconds_or("controller.election_timeout_min_ms", 1_500)?;
