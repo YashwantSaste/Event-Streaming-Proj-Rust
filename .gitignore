@@ -2,3 +2,17 @@
 /.idea
 /.vscode
 /data
+
+# TypeScript SDK build and dependency artifacts
+/sdk/typescript/node_modules/
+/sdk/typescript/dist/
+/sdk/typescript/*.tsbuildinfo
+
+# Python SDK build, virtual environment, and cache artifacts
+/sdk/python/__pycache__/
+/sdk/python/**/*.py[cod]
+/sdk/python/.venv/
+/sdk/python/venv/
+/sdk/python/build/
+/sdk/python/dist/
+/sdk/python/*.egg-info/
